@@ -27,7 +27,9 @@ if(ERF_ENABLE_NETCDF)
         # (and the structs the latter pulls in)
         ${PROJECT_SOURCE_DIR}/Source
         ${PROJECT_SOURCE_DIR}/Source/DataStructs
+        ${PROJECT_SOURCE_DIR}/Source/Microphysics
         ${PROJECT_SOURCE_DIR}/Source/PBL
+        ${PROJECT_SOURCE_DIR}/Source/Radiation/TwoStream
         ${PROJECT_SOURCE_DIR}/Source/Utils
         ${AMREX_SUBMOD_LOCATION}/Src/Base
         ${AMREX_SUBMOD_LOCATION}/Src/EB

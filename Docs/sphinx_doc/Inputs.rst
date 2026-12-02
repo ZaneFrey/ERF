@@ -2707,6 +2707,15 @@ Rayleigh Damping
 | **erf.rayleigh_zdamp**         | Depth of upper damping layer below model top where       | Real > 0 [m]       | 500.0            |
 |                                | sine-squared ramp is nonzero                             |                    |                  |
 +--------------------------------+----------------------------------------------------------+--------------------+------------------+
+| **erf.rayleigh_uv_reference**  | U/V reference source. ``legacy`` uses the problem or     | legacy, initial_   | legacy           |
+|                                | sounding profile. ``initial_horizontal_mean`` stores a   | horizontal_mean    |                  |
+|                                | fixed physical-height mean of an NCFile initialization  |                    |                  |
++--------------------------------+----------------------------------------------------------+--------------------+------------------+
+
+The ``initial_horizontal_mean`` profile is written to the versioned
+``RayleighUVReference`` checkpoint record.  A restart requesting this mode
+aborts if the record is absent rather than deriving a new baseline.  W and
+potential temperature retain their legacy references.
 
 .. _sec:NudgingInputs:
 
@@ -2720,6 +2729,47 @@ to keep waves from reflecting back into the interior.  See :ref:`Forcings` for
 the formulation and for complete example inputs.  Damping may be applied at any
 of the six domain boundaries; each side that is switched on also requires the
 coordinate at which its sponge ends or starts.
+
+Independent momentum-only x-face sponges use structured namespaces::
+
+   erf.sponge.xlo.enabled = true
+   erf.sponge.xlo.end = 2000.0
+   erf.sponge.xlo.strength = 0.05
+   erf.sponge.xlo.components = U V W
+   erf.sponge.xlo.target = xlo_boundary_plane
+   erf.sponge.xlo.z_gate_start = 500.0
+   erf.sponge.xlo.z_gate_end = 600.0
+
+   erf.sponge.xhi.enabled = true
+   erf.sponge.xhi.start = 92000.0
+   erf.sponge.xhi.strength = 0.04
+   erf.sponge.xhi.components = U V W
+   erf.sponge.xhi.target = xlo_boundary_plane
+
+``strength`` has units s\ :sup:`-1`.  Targets are
+``xlo_boundary_plane``, ``rayleigh_reference``, ``constant`` (with
+``target_u``, ``target_v``, and ``target_w``), or ``profile_file``.  Profile
+files contain increasing ``z U V W`` rows.  Both gate values must be given
+together and use absolute geometric elevation.  The structured API affects
+only selected momentum components and cannot be mixed with explicitly
+configured legacy ``erf.sponge_*`` controls.  Boundary-plane targets retain
+the level-zero nodal height plane and are interpolated in physical height at
+the staggering of each component on every AMR level.
+
+Advection damping is configured independently::
+
+   erf.advection_damping.enabled = true
+   erf.advection_damping.x_start = -1000.0
+   erf.advection_damping.x_start_width = 1000.0
+   erf.advection_damping.x_end = 10000.0
+   erf.advection_damping.x_end_width = 2000.0
+   erf.advection_damping.z_start = 500.0
+   erf.advection_damping.z_end = 600.0
+
+Widths must be positive, the two transitions may not overlap, and
+``z_end > z_start``.  This changes only the x-flux divergence in
+vertical-momentum advection.  Embedded boundaries are rejected; flat,
+stretched, and fitted-terrain meshes are supported.
 
 +---------------------------------+----------------------------------------------------------+--------------------+------------------+
 | Parameter                       | Definition                                               | Acceptable Values  | Default          |

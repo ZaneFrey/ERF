@@ -109,7 +109,7 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
             base_to_use = MultiFab(base_state[level], make_alias, 0, BaseState::num_comps);
         }
 
-        make_mom_sources(old_substep_time, dtau, Svec_to_use,
+        make_mom_sources(old_substep_time, start_time + old_substep_time, dtau, Svec_to_use,
                          z_phys_nd[level].get(), z_phys_cc[level].get(), stretched_dz_h[level],
                          xvel_new, yvel_new, zvel_new,
                          xmom_src, ymom_src, zmom_src,
@@ -124,9 +124,14 @@ auto acoustic_substepping_fun = [&,one_d=one,zero_d=zero](int fast_step, int n_s
                          (solverChoice.have_geo_wind_profile) ? d_u_geos[level].data() : nullptr,
                          (solverChoice.have_geo_wind_profile) ? d_v_geos[level].data() : nullptr,
                          dptr_wbar_sub, d_rayleigh_ptrs_at_lev,
+                         d_rayleigh_uv_reference_z.empty() ? nullptr : d_rayleigh_uv_reference_z.data(),
+                         d_rayleigh_uv_reference_u.empty() ? nullptr : d_rayleigh_uv_reference_u.data(),
+                         d_rayleigh_uv_reference_v.empty() ? nullptr : d_rayleigh_uv_reference_v.data(),
+                         static_cast<int>(d_rayleigh_uv_reference_z.size()),
                          d_sinesq_at_lev, d_sinesq_stag_at_lev, d_sponge_ptrs_at_lev,
                          (solverChoice.hindcast_lateral_forcing? &forecast_state_interp[level] : nullptr),
                          sounding_at_level(level), lsf_at_level(level), lsf_data[level],
+                         m_r2d.get(),
                          get_eb(level), false);
 
         // Moving terrain

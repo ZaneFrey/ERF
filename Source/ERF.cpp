@@ -1354,6 +1354,20 @@ ERF::InitData_post ()
             bool restarting = (!restart_chkfile.empty());
             setRayleighRefFromSounding(restarting);
         }
+        if (solverChoice.dampingChoice.rayleigh_uv_reference ==
+            RayleighUVReferenceType::InitialHorizontalMean) {
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+                solverChoice.dampingChoice.rayleigh_damp_U ||
+                solverChoice.dampingChoice.rayleigh_damp_V,
+                "erf.rayleigh_uv_reference=initial_horizontal_mean requires rayleigh_damp_U and/or rayleigh_damp_V");
+            if (restart_chkfile.empty()) {
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(solverChoice.init_type == InitType::NCFile,
+                    "erf.rayleigh_uv_reference=initial_horizontal_mean is initialized only from init_type=NCFile");
+                setRayleighRefFromHorizontalMean();
+            } else {
+                readRayleighUVReference(restart_chkfile);
+            }
+        }
     }
 
     // Read in sponge data from input file

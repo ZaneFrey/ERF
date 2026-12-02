@@ -67,6 +67,11 @@ public:
     [[nodiscard]] const amrex::FArrayBox* tendency_face (amrex::Orientation ori,
                                                           int lev = 0) const;
 
+    [[nodiscard]] const amrex::FArrayBox* physical_height_face (
+        amrex::Orientation ori) const;
+
+    [[nodiscard]] const amrex::Geometry& source_geometry () const { return m_geom; }
+
 private:
 
     //! The times for which we currently have data
@@ -110,6 +115,10 @@ private:
 
     //! Lateral faces that contain at least one ingested boundary component
     std::array<bool,2*AMREX_SPACEDIM> m_active_faces{};
+
+    //! Physical nodal coordinates on each active lateral face, retained once
+    //! and reused when level-zero plane data are sampled on every AMR level.
+    std::array<std::unique_ptr<amrex::FArrayBox>,2*AMREX_SPACEDIM> m_z_phys_nd_face;
 
     //! Controls extents on native bndry output
     int m_in_rad        = 1;

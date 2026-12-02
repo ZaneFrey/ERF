@@ -32,20 +32,22 @@ struct StrainSnapshot
         fab23.resize(bxyz, 1, The_Async_Arena());
         s11 = fab11.array(); s22 = fab22.array(); s33 = fab33.array();
         s12 = fab12.array(); s13 = fab13.array(); s23 = fab23.array();
+        const auto out11 = s11; const auto out22 = s22; const auto out33 = s33;
+        const auto out12 = s12; const auto out13 = s13; const auto out23 = s23;
         ParallelFor(bxcc, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
-            s11(i,j,k) = in11(i,j,k);
-            s22(i,j,k) = in22(i,j,k);
-            s33(i,j,k) = in33(i,j,k);
+            out11(i,j,k) = in11(i,j,k);
+            out22(i,j,k) = in22(i,j,k);
+            out33(i,j,k) = in33(i,j,k);
         });
         ParallelFor(bxxy, bxxz, bxyz,
         [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
-            s12(i,j,k) = in12(i,j,k);
+            out12(i,j,k) = in12(i,j,k);
         },
         [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
-            s13(i,j,k) = in13(i,j,k);
+            out13(i,j,k) = in13(i,j,k);
         },
         [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
-            s23(i,j,k) = in23(i,j,k);
+            out23(i,j,k) = in23(i,j,k);
         });
     }
 
@@ -57,15 +59,16 @@ struct StrainSnapshot
         fab31.resize(bxxz, 1, The_Async_Arena());
         fab32.resize(bxyz, 1, The_Async_Arena());
         s21 = fab21.array(); s31 = fab31.array(); s32 = fab32.array();
+        const auto out21 = s21; const auto out31 = s31; const auto out32 = s32;
         ParallelFor(bxxy, bxxz, bxyz,
         [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
-            s21(i,j,k) = in21(i,j,k);
+            out21(i,j,k) = in21(i,j,k);
         },
         [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
-            s31(i,j,k) = in31(i,j,k);
+            out31(i,j,k) = in31(i,j,k);
         },
         [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
-            s32(i,j,k) = in32(i,j,k);
+            out32(i,j,k) = in32(i,j,k);
         });
     }
 };

@@ -2197,6 +2197,51 @@ ERF::FillPlot3DVars (int lev,
         mf_comp ++;
     }
 
+    const bool have_rayleigh_ref = !d_rayleigh_ptrs[lev].empty();
+    const Real* ray_u = have_rayleigh_ref ? d_rayleigh_ptrs[lev][Rayleigh::ubar].data() : nullptr;
+    const Real* ray_v = have_rayleigh_ref ? d_rayleigh_ptrs[lev][Rayleigh::vbar].data() : nullptr;
+    const int fixed_rayleigh_n = static_cast<int>(d_rayleigh_uv_reference_z.size());
+    const Real* fixed_rayleigh_z = fixed_rayleigh_n > 0 ? d_rayleigh_uv_reference_z.data() : nullptr;
+    const Real* fixed_rayleigh_u = fixed_rayleigh_n > 0 ? d_rayleigh_uv_reference_u.data() : nullptr;
+    const Real* fixed_rayleigh_v = fixed_rayleigh_n > 0 ? d_rayleigh_uv_reference_v.data() : nullptr;
+    const auto xlo_kernel = kernel_choice(solverChoice.spongeChoice.xlo);
+    const auto xhi_kernel = kernel_choice(solverChoice.spongeChoice.xhi);
+    const auto adv_damping = solverChoice.advChoice.advection_damping;
+    const auto problo = geom[lev].ProbLoArray();
+    const auto probhi = geom[lev].ProbHiArray();
+    const auto dx = geom[lev].CellSizeArray();
+    const int domlo_x = geom[lev].Domain().smallEnd(0);
+
+    auto fill_layer_diagnostic = [&](const std::string& name, int kind)
+    {
+        if (!containerHasElement(plot_var_names, name)) return;
+        MultiFab dmf(mf_dst, make_alias, mf_comp, 1);
+        for (MFIter mfi(dmf, TilingIfNotGPU()); mfi.isValid(); ++mfi) {
+            const Box& bx = mfi.tilebox();
+            const auto out = dmf.array(mfi);
+            const auto zcc = z_phys_cc[lev]->const_array(mfi);
+            ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                const Real x = problo[0] + (i-domlo_x+myhalf)*dx[0];
+                const Real z = zcc(i,j,k);
+                if (kind == 0) out(i,j,k) = fixed_rayleigh_n > 0
+                    ? erf_rayleigh::interpolate_profile(fixed_rayleigh_z,fixed_rayleigh_u,fixed_rayleigh_n,z)
+                    : (have_rayleigh_ref ? ray_u[k] : zero);
+                if (kind == 1) out(i,j,k) = fixed_rayleigh_n > 0
+                    ? erf_rayleigh::interpolate_profile(fixed_rayleigh_z,fixed_rayleigh_v,fixed_rayleigh_n,z)
+                    : (have_rayleigh_ref ? ray_v[k] : zero);
+                if (kind == 2) out(i,j,k) = erf_lateral_sponge::coefficient(x,z,problo[0],probhi[0],xlo_kernel);
+                if (kind == 3) out(i,j,k) = erf_lateral_sponge::coefficient(x,z,problo[0],probhi[0],xhi_kernel);
+                if (kind == 4) out(i,j,k) = erf_advection_damping::factor(x,z,adv_damping);
+            });
+        }
+        ++mf_comp;
+    };
+    fill_layer_diagnostic("rayleigh_u_reference", 0);
+    fill_layer_diagnostic("rayleigh_v_reference", 1);
+    fill_layer_diagnostic("xlo_sponge_coefficient", 2);
+    fill_layer_diagnostic("xhi_sponge_coefficient", 3);
+    fill_layer_diagnostic("advection_damping_factor", 4);
+
     // *****************************************************************************************
     // End of derived variables corresponding to "derived_names" in ERF.H
     //

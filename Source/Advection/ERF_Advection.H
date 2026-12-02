@@ -88,7 +88,9 @@ void AdvectionSrcForMom (const amrex::MFIter& mfi,
                          const bool already_on_centroids,
                          const int lo_z_face, const int hi_z_face,
                          const amrex::Box& domain,
-                         const amrex::BCRec* bc_ptr_h);
+                         const amrex::BCRec* bc_ptr_h,
+                         const amrex::GpuArray<amrex::Real, AMREX_SPACEDIM>& prob_lo,
+                         const AdvectionDampingChoice& advection_damping);
 
 /** Compute advection tendencies for all components of momentum when dz is constant */
 void AdvectionSrcForMom_ConstantDz (

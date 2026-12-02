@@ -765,7 +765,8 @@ void erf_slow_rhs_pre (int level, int finest_level,
                            solverChoice.mesh_type, solverChoice.terrain_type,
                            ebfact, flx_u_arr, flx_v_arr, flx_w_arr,
                            physbnd_mask, already_on_centroids,
-                           lo_z_face, hi_z_face, domain, bc_ptr_h);
+                           lo_z_face, hi_z_face, domain, bc_ptr_h,
+                           geom.ProbLoArray(), solverChoice.advChoice.advection_damping);
 
         if (l_use_diff) {
             if (!l_use_eb && use_physical_chamber_wall_flux &&

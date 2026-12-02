@@ -15,6 +15,28 @@ enum struct RayleighDampingType {
     None, SlowExplicit, FastExplicit, FastImplicit
 };
 
+enum struct RayleighUVReferenceType {
+    Legacy, InitialHorizontalMean
+};
+
+namespace erf_rayleigh
+{
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+amrex::Real interpolate_profile (const amrex::Real* heights,
+                                 const amrex::Real* values,
+                                 int count,
+                                 amrex::Real z) noexcept
+{
+    if (count <= 0) return amrex::Real(0.0);
+    if (z <= heights[0]) return values[0];
+    if (z >= heights[count-1]) return values[count-1];
+    int hi = 1;
+    while (hi < count-1 && z > heights[hi]) ++hi;
+    const amrex::Real f = (z-heights[hi-1])/(heights[hi]-heights[hi-1]);
+    return (amrex::Real(1.0)-f)*values[hi-1] + f*values[hi];
+}
+}
+
 /**
  * Container holding damping-related choices
  */
@@ -50,6 +72,16 @@ struct DampingChoice {
         pp.queryAdd("rayleigh_dampcoef", rayleigh_dampcoef);
         pp.queryAdd("rayleigh_zdamp", rayleigh_zdamp);
 
+        std::string uv_reference = "legacy";
+        pp.query("rayleigh_uv_reference", uv_reference);
+        if (uv_reference == "legacy") {
+            rayleigh_uv_reference = RayleighUVReferenceType::Legacy;
+        } else if (uv_reference == "initial_horizontal_mean") {
+            rayleigh_uv_reference = RayleighUVReferenceType::InitialHorizontalMean;
+        } else {
+            amrex::Error("erf.rayleigh_uv_reference must be legacy or initial_horizontal_mean");
+        }
+
         if (pp.countval("rayleigh_damp_substep") > 0) {
             amrex::Abort("The input rayleigh_damp_substep is deprecated.  Set rayleigh_damping_type instead.");
         }
@@ -78,6 +110,10 @@ struct DampingChoice {
             if (rayleigh_damp_T) amrex::Print() << " T";
             amrex::Print() << " (coef=" << rayleigh_dampcoef << " 1/s,"
                            << " depth=" << rayleigh_zdamp << " m)"
+                           << std::endl;
+            amrex::Print() << "Rayleigh U/V reference      : "
+                           << (rayleigh_uv_reference == RayleighUVReferenceType::Legacy
+                               ? "legacy" : "initial_horizontal_mean (fixed/checkpointed)")
                            << std::endl;
         } else {
             amrex::Print() << " None" << std::endl;
@@ -109,6 +145,7 @@ struct DampingChoice {
 
     // Molecular transport model
     RayleighDampingType rayleigh_damping_type = RayleighDampingType::SlowExplicit;
+    RayleighUVReferenceType rayleigh_uv_reference = RayleighUVReferenceType::Legacy;
 };
 
 /**

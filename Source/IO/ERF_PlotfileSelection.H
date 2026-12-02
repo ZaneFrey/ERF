@@ -166,6 +166,9 @@ plot3d_fixed_unconditional_diagnostic (const std::string& name)
         "Tau11", "Tau12", "Tau13", "Tau21", "Tau22", "Tau23",
         "Tau31", "Tau32", "Tau33", "hfx1", "hfx2", "hfx3",
         "q1fx1", "q1fx2", "q1fx3", "q2fx3",
+        "rayleigh_u_reference", "rayleigh_v_reference",
+        "xlo_sponge_coefficient", "xhi_sponge_coefficient",
+        "advection_damping_factor",
         "uiuiu", "uiuiv", "uiuiw"
     };
 

@@ -140,6 +140,9 @@ target_sources(${erf_exe_name}
     # Motivation: the z-momentum box must be shrunk only at the bottom and top of the
     # domain, so that a grid split in z leaves no w-face without a source term.
     ${CMAKE_CURRENT_SOURCE_DIR}/Advection/ERF_GTestZmomBoxDecomposition.cpp
+    # Motivation: the published C-infinity masks and mirrored lateral sponge
+    # coefficients are numerical contracts shared by CPU and GPU kernels.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Advection/ERF_GTestDampingMasks.cpp
     # Motivation: the chamber profile and perturbation must remain analytic,
     # bounded, and independent of MPI decomposition and tile shape.
     ${CMAKE_CURRENT_SOURCE_DIR}/Prob/ERF_GTestCloudChamber.cpp

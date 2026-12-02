@@ -36,6 +36,7 @@ using namespace amrex;
  */
 
 void make_mom_sources (double time_d,
+                       double boundary_time_d,
                        double dt,
                        const Vector<MultiFab>& S_data,
                        const MultiFab* z_phys_nd,
@@ -64,6 +65,10 @@ void make_mom_sources (double time_d,
                        const Real* dptr_v_geos,
                        const Real* dptr_wbar_sub,
                        const Vector<Real*> d_rayleigh_ptrs_at_lev,
+                       const Real* rayleigh_uv_z,
+                       const Real* rayleigh_uv_u,
+                       const Real* rayleigh_uv_v,
+                       int rayleigh_uv_n,
                        const amrex::Real* d_sinesq_at_lev,
                        const amrex::Real* d_sinesq_stag_at_lev,
                        const Vector<Real*> d_sponge_ptrs_at_lev,
@@ -71,6 +76,7 @@ void make_mom_sources (double time_d,
                        const InputSoundingData& input_sounding_data,
                        const LargeScaleForcingData& lsf_data,
                        std::unique_ptr<amrex::MultiFab>& lsf_tendencies,
+                       ReadBndryPlanes* bndry_planes,
                        const eb_& ebfact,
                        bool is_slow_step)
 {
@@ -80,6 +86,46 @@ void make_mom_sources (double time_d,
 
     Box domain(geom.Domain());
     const GpuArray<Real, AMREX_SPACEDIM> dxInv = geom.InvCellSizeArray();
+
+    const bool use_lateral_sponge = solverChoice.spongeChoice.xlo.enabled ||
+                                    solverChoice.spongeChoice.xhi.enabled;
+    if (solverChoice.spongeChoice.xlo.enabled) {
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            solverChoice.spongeChoice.xlo.interior_edge > geom.ProbLo(0) &&
+            solverChoice.spongeChoice.xlo.interior_edge <= geom.ProbHi(0),
+            "erf.sponge.xlo.end must lie inside the physical x domain");
+    }
+    if (solverChoice.spongeChoice.xhi.enabled) {
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            solverChoice.spongeChoice.xhi.interior_edge >= geom.ProbLo(0) &&
+            solverChoice.spongeChoice.xhi.interior_edge < geom.ProbHi(0),
+            "erf.sponge.xhi.start must lie inside the physical x domain");
+    }
+    const bool needs_boundary_plane =
+        (solverChoice.spongeChoice.xlo.enabled &&
+         solverChoice.spongeChoice.xlo.target == LateralSpongeTarget::XloBoundaryPlane) ||
+        (solverChoice.spongeChoice.xhi.enabled &&
+         solverChoice.spongeChoice.xhi.target == LateralSpongeTarget::XloBoundaryPlane);
+    const FArrayBox* xlo_boundary_fab = nullptr;
+    const FArrayBox* xlo_boundary_z_fab = nullptr;
+    Geometry boundary_geom;
+    if (is_slow_step && needs_boundary_plane) {
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(bndry_planes != nullptr,
+            "xlo_boundary_plane sponge target requires erf.read_bndry_planes=true");
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(bndry_planes->ingested_velocity(),
+            "xlo_boundary_plane sponge target requires velocity in the boundary-plane files");
+        const Orientation xlo(0, Orientation::low);
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(bndry_planes->face_is_active(xlo),
+            "xlo_boundary_plane sponge target requires an active xlo boundary plane");
+        // Boundary-plane records are indexed in absolute precursor time, while
+        // time_d is the elapsed time in the successor simulation.
+        bndry_planes->interp_in_time(boundary_time_d);
+        xlo_boundary_fab = bndry_planes->interpolated_face(xlo);
+        xlo_boundary_z_fab = bndry_planes->physical_height_face(xlo);
+        AMREX_ALWAYS_ASSERT(xlo_boundary_fab != nullptr);
+        AMREX_ALWAYS_ASSERT(xlo_boundary_z_fab != nullptr);
+        boundary_geom = bndry_planes->source_geometry();
+    }
 
     // Initialize sources to zero each time we may use them
     xmom_src.setVal(0.0);
@@ -145,7 +191,6 @@ void make_mom_sources (double time_d,
     Real*     ubar = d_rayleigh_ptrs_at_lev[Rayleigh::ubar];
     Real*     vbar = d_rayleigh_ptrs_at_lev[Rayleigh::vbar];
     Real*     wbar = d_rayleigh_ptrs_at_lev[Rayleigh::wbar];
-
     // *****************************************************************************
     // Data for constant mass flux
     // *****************************************************************************
@@ -503,7 +548,12 @@ void make_mom_sources (double time_d,
                     Real rho_on_u_face = myhalf * ( cell_data(i,j,k,Rho_comp) + cell_data(i-1,j,k,Rho_comp) );
                     Real uu = rho_u(i,j,k) / rho_on_u_face;
                     Real sinesq = d_sinesq_at_lev[k];
-                    xmom_src_arr(i, j, k) -= dampcoef*sinesq * (uu - ubar[k]) * rho_on_u_face;
+                    const Real z = fourth*(z_nd_arr(i,j,k)+z_nd_arr(i,j+1,k)
+                                         +z_nd_arr(i,j,k+1)+z_nd_arr(i,j+1,k+1));
+                    const Real target = rayleigh_uv_n > 0
+                        ? erf_rayleigh::interpolate_profile(rayleigh_uv_z,rayleigh_uv_u,rayleigh_uv_n,z)
+                        : ubar[k];
+                    xmom_src_arr(i, j, k) -= dampcoef*sinesq * (uu - target) * rho_on_u_face;
                 });
             }
 
@@ -513,7 +563,12 @@ void make_mom_sources (double time_d,
                     Real rho_on_v_face = myhalf * ( cell_data(i,j,k,Rho_comp) + cell_data(i,j-1,k,Rho_comp) );
                     Real vv = rho_v(i,j,k) / rho_on_v_face;
                     Real sinesq = d_sinesq_at_lev[k];
-                    ymom_src_arr(i, j, k) -= dampcoef*sinesq * (vv - vbar[k]) * rho_on_v_face;
+                    const Real z = fourth*(z_nd_arr(i,j,k)+z_nd_arr(i+1,j,k)
+                                         +z_nd_arr(i,j,k+1)+z_nd_arr(i+1,j,k+1));
+                    const Real target = rayleigh_uv_n > 0
+                        ? erf_rayleigh::interpolate_profile(rayleigh_uv_z,rayleigh_uv_v,rayleigh_uv_n,z)
+                        : vbar[k];
+                    ymom_src_arr(i, j, k) -= dampcoef*sinesq * (vv - target) * rho_on_v_face;
                 });
             }
         } // fast or slow step
@@ -799,6 +854,146 @@ void make_mom_sources (double time_d,
         // 7. Add SPONGING
         // *****************************************************************************
         if (is_slow_step) {
+            if (use_lateral_sponge)
+            {
+                const auto& xlo_cfg = solverChoice.spongeChoice.xlo;
+                const auto& xhi_cfg = solverChoice.spongeChoice.xhi;
+                const auto xlo_k = kernel_choice(xlo_cfg);
+                const auto xhi_k = kernel_choice(xhi_cfg);
+                const auto problo = geom.ProbLoArray();
+                const auto probhi = geom.ProbHiArray();
+                const auto dx = geom.CellSizeArray();
+                const int ilo = domain.smallEnd(0);
+                const int jlo = domain.smallEnd(1);
+                const Array4<const Real> bp = xlo_boundary_fab
+                    ? xlo_boundary_fab->const_array() : Array4<const Real>{};
+                const Box bp_box = xlo_boundary_fab ? xlo_boundary_fab->box() : Box{};
+                const Array4<const Real> bpz = xlo_boundary_z_fab
+                    ? xlo_boundary_z_fab->const_array() : Array4<const Real>{};
+                const Box bpz_box = xlo_boundary_z_fab ? xlo_boundary_z_fab->box() : Box{};
+                auto bplo = problo;
+                auto bpdx = dx;
+                if (xlo_boundary_fab) {
+                    bplo = boundary_geom.ProbLoArray();
+                    bpdx = boundary_geom.CellSizeArray();
+                }
+                const bool rayleigh_slots = d_rayleigh_ptrs_at_lev.size() == Rayleigh::nvars;
+                const Real* ray_u = rayleigh_slots ? d_rayleigh_ptrs_at_lev[Rayleigh::ubar] : nullptr;
+                const Real* ray_v = rayleigh_slots ? d_rayleigh_ptrs_at_lev[Rayleigh::vbar] : nullptr;
+                const Real* ray_w = rayleigh_slots ? d_rayleigh_ptrs_at_lev[Rayleigh::wbar] : nullptr;
+                auto validate_rayleigh_target = [=] (const LateralSpongeFaceChoice& cfg) {
+                    if (!cfg.enabled || cfg.target != LateralSpongeTarget::RayleighReference) return;
+                    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!cfg.damp_u || rayleigh_uv_n > 0 || ray_u,
+                        "rayleigh_reference U sponge target requires rayleigh_damp_U or a fixed U/V reference");
+                    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!cfg.damp_v || rayleigh_uv_n > 0 || ray_v,
+                        "rayleigh_reference V sponge target requires rayleigh_damp_V or a fixed U/V reference");
+                    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!cfg.damp_w || ray_w,
+                        "rayleigh_reference W sponge target requires rayleigh_damp_W");
+                };
+                validate_rayleigh_target(xlo_cfg);
+                validate_rayleigh_target(xhi_cfg);
+                const Real* xlo_pz = xlo_cfg.profile_z_d.empty() ? nullptr : xlo_cfg.profile_z_d.data();
+                const Real* xlo_pu = xlo_cfg.profile_u_d.empty() ? nullptr : xlo_cfg.profile_u_d.data();
+                const Real* xlo_pv = xlo_cfg.profile_v_d.empty() ? nullptr : xlo_cfg.profile_v_d.data();
+                const Real* xlo_pw = xlo_cfg.profile_w_d.empty() ? nullptr : xlo_cfg.profile_w_d.data();
+                const int xlo_np = static_cast<int>(xlo_cfg.profile_z_d.size());
+                const Real* xhi_pz = xhi_cfg.profile_z_d.empty() ? nullptr : xhi_cfg.profile_z_d.data();
+                const Real* xhi_pu = xhi_cfg.profile_u_d.empty() ? nullptr : xhi_cfg.profile_u_d.data();
+                const Real* xhi_pv = xhi_cfg.profile_v_d.empty() ? nullptr : xhi_cfg.profile_v_d.data();
+                const Real* xhi_pw = xhi_cfg.profile_w_d.empty() ? nullptr : xhi_cfg.profile_w_d.data();
+                const int xhi_np = static_cast<int>(xhi_cfg.profile_z_d.size());
+
+                // Copy only POD fields into device lambdas; LateralSpongeFaceChoice
+                // also owns the host-only profile filename.
+                auto apply_face = [=] AMREX_GPU_DEVICE
+                    (const LateralSpongeKernelChoice& cfg, int component,
+                     int i, int j, int k, Real x, Real z, Real value) noexcept -> Real {
+                    if (!cfg.enabled) return Real(0.0);
+                    const Real sigma = erf_lateral_sponge::coefficient(
+                        x, z, problo[0], probhi[0], cfg);
+                    if (sigma == Real(0.0)) return Real(0.0);
+                    Real target = Real(0.0);
+                    if (cfg.target == LateralSpongeTarget::Constant) {
+                        target = component == 0 ? cfg.constant_u
+                               : component == 1 ? cfg.constant_v : cfg.constant_w;
+                    } else if (cfg.target == LateralSpongeTarget::RayleighReference) {
+                        if (component == 0) target = rayleigh_uv_n > 0
+                            ? erf_rayleigh::interpolate_profile(rayleigh_uv_z,rayleigh_uv_u,rayleigh_uv_n,z) : ray_u[k];
+                        else if (component == 1) target = rayleigh_uv_n > 0
+                            ? erf_rayleigh::interpolate_profile(rayleigh_uv_z,rayleigh_uv_v,rayleigh_uv_n,z) : ray_v[k];
+                        else target = ray_w[k];
+                    } else if (cfg.target == LateralSpongeTarget::XloBoundaryPlane) {
+                        const Real yoff = component == 1 ? Real(0.0) : Real(0.5);
+                        const Real y = problo[1] + (j-jlo+yoff)*dx[1];
+                        const Real jy = (y-bplo[1])/bpdx[1]-yoff;
+                        int j0 = static_cast<int>(amrex::Math::floor(jy));
+                        Real fy = amrex::max(Real(0.0),amrex::min(Real(1.0),jy-j0));
+                        j0 = amrex::max(bp_box.smallEnd(1), amrex::min(bp_box.bigEnd(1), j0));
+                        const int j1 = amrex::min(bp_box.bigEnd(1),j0+1);
+                        if (j0 == j1) fy = Real(0.0);
+                        const Real q0 = erf_lateral_sponge::sample_boundary_column(
+                            bp,bp_box,bpz,bpz_box,component,j0,z);
+                        const Real q1 = erf_lateral_sponge::sample_boundary_column(
+                            bp,bp_box,bpz,bpz_box,component,j1,z);
+                        target = (Real(1.0)-fy)*q0+fy*q1;
+                    } else if (cfg.target == LateralSpongeTarget::ProfileFile) {
+                        const Real* pz = cfg.is_low ? xlo_pz : xhi_pz;
+                        const Real* pq = cfg.is_low
+                            ? (component == 0 ? xlo_pu : component == 1 ? xlo_pv : xlo_pw)
+                            : (component == 0 ? xhi_pu : component == 1 ? xhi_pv : xhi_pw);
+                        const int np = cfg.is_low ? xlo_np : xhi_np;
+                        if (z <= pz[0]) target = pq[0];
+                        else if (z >= pz[np-1]) target = pq[np-1];
+                        else {
+                            int hi = 1;
+                            while (hi < np-1 && z > pz[hi]) ++hi;
+                            const Real f = (z-pz[hi-1])/(pz[hi]-pz[hi-1]);
+                            target = (Real(1.0)-f)*pq[hi-1]+f*pq[hi];
+                        }
+                    }
+                    return -sigma*(value-target);
+                };
+
+                if (xlo_k.damp_u || xhi_k.damp_u) {
+                    ParallelFor(tbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                        const Real x = problo[0] + (i-ilo)*dx[0];
+                        const Real z = fourth*(z_nd_arr(i,j,k)+z_nd_arr(i,j+1,k)
+                                             +z_nd_arr(i,j,k+1)+z_nd_arr(i,j+1,k+1));
+                        Real tendency = zero;
+                        if (xlo_k.damp_u) tendency += apply_face(xlo_k,0,i,j,k,x,z,u(i,j,k));
+                        if (xhi_k.damp_u) tendency += apply_face(xhi_k,0,i,j,k,x,z,u(i,j,k));
+                        const Real rho_face = myhalf*(cell_data(i,j,k,Rho_comp)
+                                                    +cell_data(i-1,j,k,Rho_comp));
+                        xmom_src_arr(i,j,k) += rho_face*tendency;
+                    });
+                }
+                if (xlo_k.damp_v || xhi_k.damp_v) {
+                    ParallelFor(tby, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                        const Real x = problo[0] + (i-ilo+myhalf)*dx[0];
+                        const Real z = fourth*(z_nd_arr(i,j,k)+z_nd_arr(i+1,j,k)
+                                             +z_nd_arr(i,j,k+1)+z_nd_arr(i+1,j,k+1));
+                        Real tendency = zero;
+                        if (xlo_k.damp_v) tendency += apply_face(xlo_k,1,i,j,k,x,z,v(i,j,k));
+                        if (xhi_k.damp_v) tendency += apply_face(xhi_k,1,i,j,k,x,z,v(i,j,k));
+                        const Real rho_face = myhalf*(cell_data(i,j,k,Rho_comp)
+                                                    +cell_data(i,j-1,k,Rho_comp));
+                        ymom_src_arr(i,j,k) += rho_face*tendency;
+                    });
+                }
+                if (xlo_k.damp_w || xhi_k.damp_w) {
+                    ParallelFor(tbz, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+                        const Real x = problo[0] + (i-ilo+myhalf)*dx[0];
+                        const Real z = fourth*(z_nd_arr(i,j,k)+z_nd_arr(i+1,j,k)
+                                             +z_nd_arr(i,j+1,k)+z_nd_arr(i+1,j+1,k));
+                        Real tendency = zero;
+                        if (xlo_k.damp_w) tendency += apply_face(xlo_k,2,i,j,k,x,z,w(i,j,k));
+                        if (xhi_k.damp_w) tendency += apply_face(xhi_k,2,i,j,k,x,z,w(i,j,k));
+                        const Real rho_face = myhalf*(cell_data(i,j,k,Rho_comp)
+                                                    +cell_data(i,j,k-1,Rho_comp));
+                        zmom_src_arr(i,j,k) += rho_face*tendency;
+                    });
+                }
+            }
             if (solverChoice.spongeChoice.sponge_type == SpongeType::Input_Sponge)
             {
                 ApplySpongeZoneBCsForMom_ReadFromFile(solverChoice.spongeChoice, geom, tbx, tby, cell_data,

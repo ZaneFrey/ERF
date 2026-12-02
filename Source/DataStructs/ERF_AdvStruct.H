@@ -11,6 +11,7 @@
 
 #include <ERF_NumericalConstants.H>
 #include <ERF_IndexDefines.H>
+#include <ERF_AdvectionDamping.H>
 
 /**
  * Container holding the advection-related choices
@@ -25,6 +26,8 @@ struct AdvChoice {
     void init_params (std::string pp_prefix)
     {
         amrex::ParmParse pp(pp_prefix);
+
+        advection_damping.init_params(pp_prefix);
 
         // Order and type of spatial discretizations used in advection
         pp.queryAdd("use_efficient_advection", use_efficient_advection);
@@ -229,6 +232,10 @@ struct AdvChoice {
         std::string terrain_type;
         pp.queryAdd("terrain_type", terrain_type);
         validate_weno_momentum_compatibility(terrain_type == "EB");
+        if (advection_damping.enabled && terrain_type == "EB") {
+            amrex::Error("erf.advection_damping is not implemented for "
+                         "embedded-boundary advection; fitted terrain is supported");
+        }
 
         pp.queryarr("zero_xflux_faces", zero_xflux);
         pp.queryarr("zero_yflux_faces", zero_yflux);
@@ -321,6 +328,15 @@ struct AdvChoice {
             amrex::Print() << " with " << 100*moistscal_vert_upw_frac << "% upwinding";
         }
         amrex::Print() << std::endl;
+
+        if (advection_damping.enabled) {
+            amrex::Print() << " Advection damping (W x-divergence): x support=["
+                           << advection_damping.x_start << "," << advection_damping.x_end
+                           << "] widths=[" << advection_damping.x_start_width << ","
+                           << advection_damping.x_end_width << "] gate_z=["
+                           << advection_damping.z_start << "," << advection_damping.z_end
+                           << "] factor range=[0,1]" << std::endl;
+        }
     }
 
     /**
@@ -460,6 +476,8 @@ struct AdvChoice {
     amrex::Vector<amrex::IntVect> zero_yflux;
     amrex::Vector<amrex::IntVect> zero_zflux;
     bool have_zero_flux_faces = false;
+
+    AdvectionDampingChoice advection_damping;
 };
 
 /**

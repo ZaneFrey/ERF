@@ -4,8 +4,109 @@
 #include "ERF_AdvectionSrcForMom_N.H"
 #include "ERF_AdvectionSrcForMom_T.H"
 #include "ERF_EB.H"
+#include "ERF_AdvectionDamping.H"
 
 using namespace amrex;
+
+namespace {
+
+template <typename InterpType>
+void ApplyVerticalMomentumXAdvectionDamping (
+    const Box& bx, const Array4<Real>& rhs,
+    const Array4<const Real>& w, const Array4<const Real>& rho_u,
+    const Array4<const Real>& z_nd, const Array4<const Real>& ax,
+    const Array4<const Real>& detJ, const Array4<const Real>& mf_mx,
+    const Array4<const Real>& mf_my, const Array4<const Real>& mf_uy,
+    const GpuArray<Real,AMREX_SPACEDIM>& dxinv,
+    const GpuArray<Real,AMREX_SPACEDIM>& problo,
+    const Real horiz_upw_frac, const Box& domain,
+    const bool terrain_fitted, const bool xlo_open, const bool xhi_open,
+    const bool ylo_open, const bool yhi_open,
+    const AdvectionDampingChoice damping)
+{
+    InterpType interp_w_h(w, horiz_upw_frac);
+    ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept {
+        const Real x = problo[0] + (i-domain.smallEnd(0)+myhalf)/dxinv[0];
+        const Real z = fourth*(z_nd(i,j,k)+z_nd(i+1,j,k)
+                             +z_nd(i,j+1,k)+z_nd(i+1,j+1,k));
+        const Real d = erf_advection_damping::factor(x,z,damping);
+        if (d >= Real(1.0)) return;
+
+        Real xdiv;
+        const bool at_xlo_open = xlo_open && i == domain.smallEnd(0);
+        const bool at_xhi_open = xhi_open && i == domain.bigEnd(0);
+        const bool at_y_open = (ylo_open && j == domain.smallEnd(1)) ||
+                               (yhi_open && j == domain.bigEnd(1));
+        if (at_xlo_open || at_xhi_open) {
+            const int sgn = at_xlo_open ? -1 : 1;
+            const Real mom_cc = myhalf*(rho_u(i+1,j,k)+rho_u(i,j,k));
+            const Real mom_star = Real(sgn)*amrex::max(Real(sgn)*mom_cc,Real(0.0));
+            const Real mom_grad = (rho_u(i+1,j,k)-rho_u(i,j,k))*dxinv[0];
+            const Real prim_grad = at_xlo_open ? (w(i+1,j,k)-w(i,j,k))*dxinv[0]
+                                               : (w(i,j,k)-w(i-1,j,k))*dxinv[0];
+            xdiv = mom_star*prim_grad + w(i,j,k)*mom_grad;
+        } else if (at_y_open) {
+            const Real xflux_hi = fourth*(rho_u(i+1,j,k)+rho_u(i+1,j,k-1))
+                *(w(i+1,j,k)+w(i,j,k))*myhalf*(ax(i+1,j,k)+ax(i+1,j,k-1));
+            const Real xflux_lo = fourth*(rho_u(i,j,k)+rho_u(i,j,k-1))
+                *(w(i-1,j,k)+w(i,j,k))*myhalf*(ax(i,j,k)+ax(i,j,k-1));
+            xdiv = (xflux_hi-xflux_lo)*dxinv[0];
+        } else {
+            const Real ru_hi = myhalf*(rho_u(i+1,j,k)+rho_u(i+1,j,k-1))/mf_uy(i+1,j,0);
+            const Real ru_lo = myhalf*(rho_u(i  ,j,k)+rho_u(i  ,j,k-1))/mf_uy(i  ,j,0);
+            Real whi=Real(0.0), wlo=Real(0.0);
+            interp_w_h.InterpolateInX(i+1,j,k,0,whi,ru_hi);
+            interp_w_h.InterpolateInX(i  ,j,k,0,wlo,ru_lo);
+            if (terrain_fitted) {
+                const Real hz_hi = Compute_h_zeta_AtEdgeCenterJ(i+1,j,k,dxinv,z_nd);
+                const Real hz_lo = Compute_h_zeta_AtEdgeCenterJ(i  ,j,k,dxinv,z_nd);
+                xdiv = (ru_hi*whi*hz_hi-ru_lo*wlo*hz_lo)*dxinv[0]
+                     * mf_mx(i,j,0)*mf_my(i,j,0);
+            } else {
+                xdiv = (ru_hi*whi-ru_lo*wlo)*dxinv[0]
+                     * mf_mx(i,j,0)*mf_my(i,j,0);
+            }
+        }
+        if (terrain_fitted || at_xlo_open || at_xhi_open || at_y_open) {
+            xdiv /= myhalf*(detJ(i,j,k)+detJ(i,j,k-1));
+        }
+        rhs(i,j,k) = erf_advection_damping::correct_vertical_momentum_rhs(
+            rhs(i,j,k),xdiv,d);
+    });
+}
+
+void DispatchVerticalMomentumXAdvectionDamping (
+    const AdvType type, const Box& bx, const Array4<Real>& rhs,
+    const Array4<const Real>& w, const Array4<const Real>& rho_u,
+    const Array4<const Real>& z_nd, const Array4<const Real>& ax,
+    const Array4<const Real>& detJ, const Array4<const Real>& mf_mx,
+    const Array4<const Real>& mf_my, const Array4<const Real>& mf_uy,
+    const GpuArray<Real,AMREX_SPACEDIM>& dxinv,
+    const GpuArray<Real,AMREX_SPACEDIM>& problo, const Real upw,
+    const Box& domain, const bool terrain, const bool xlo_open, const bool xhi_open,
+    const bool ylo_open, const bool yhi_open,
+    const AdvectionDampingChoice& damping)
+{
+#define ERF_APPLY_ADVECTION_DAMPING(TYPE) \
+    ApplyVerticalMomentumXAdvectionDamping<TYPE>(bx,rhs,w,rho_u,z_nd,ax,detJ, \
+        mf_mx,mf_my,mf_uy,dxinv,problo,upw,domain,terrain,xlo_open,xhi_open,ylo_open,yhi_open,damping)
+    if      (type == AdvType::Centered_2nd) ERF_APPLY_ADVECTION_DAMPING(CENTERED2);
+    else if (type == AdvType::Upwind_3rd)   ERF_APPLY_ADVECTION_DAMPING(UPWIND3);
+    else if (type == AdvType::Centered_4th) ERF_APPLY_ADVECTION_DAMPING(CENTERED4);
+    else if (type == AdvType::Upwind_5th)   ERF_APPLY_ADVECTION_DAMPING(UPWIND5);
+    else if (type == AdvType::Centered_6th) ERF_APPLY_ADVECTION_DAMPING(CENTERED6);
+    else if (type == AdvType::Weno_3)       ERF_APPLY_ADVECTION_DAMPING(WENO3);
+    else if (type == AdvType::Weno_3Z)      ERF_APPLY_ADVECTION_DAMPING(WENO_Z3);
+    else if (type == AdvType::Weno_3MZQ)    ERF_APPLY_ADVECTION_DAMPING(WENO_MZQ3);
+    else if (type == AdvType::Weno_5)       ERF_APPLY_ADVECTION_DAMPING(WENO5);
+    else if (type == AdvType::Weno_5Z)      ERF_APPLY_ADVECTION_DAMPING(WENO_Z5);
+    else if (type == AdvType::Weno_7)       ERF_APPLY_ADVECTION_DAMPING(WENO7);
+    else if (type == AdvType::Weno_7Z)      ERF_APPLY_ADVECTION_DAMPING(WENO_Z7);
+    else AMREX_ALWAYS_ASSERT_WITH_MESSAGE(false,"Unsupported horizontal advection scheme");
+#undef ERF_APPLY_ADVECTION_DAMPING
+}
+
+} // namespace
 
 /**
  * Function for computing the advective tendency for the momentum equations
@@ -103,11 +204,17 @@ AdvectionSrcForMom (const MFIter& mfi,
                     const bool already_on_centroids,
                     const int lo_z_face, const int hi_z_face,
                     const Box& domain,
-                    const BCRec* bc_ptr_h)
+                    const BCRec* bc_ptr_h,
+                    const GpuArray<Real, AMREX_SPACEDIM>& prob_lo,
+                    const AdvectionDampingChoice& advection_damping)
 {
     BL_PROFILE_VAR("AdvectionSrcForMom", AdvectionSrcForMom);
 
     AMREX_ALWAYS_ASSERT(bxz.smallEnd(2) > 0);
+
+    if (advection_damping.enabled && terrain_type == TerrainType::EB) {
+        Abort("erf.advection_damping is not implemented for embedded-boundary advection; fitted terrain is supported");
+    }
 
     // compute mapfactor inverses
     Box box2d_u(bxx);   box2d_u.setRange(2,0);   box2d_u.grow({3,3,0});
@@ -281,5 +388,13 @@ AdvectionSrcForMom (const MFIter& mfi,
                                            rho_u, rho_v, omega,
                                            ax, ay, az, detJ, cellSizeInv,
                                            domhi_z);
+    }
+
+    if (advection_damping.enabled) {
+        DispatchVerticalMomentumXAdvectionDamping(
+            horiz_adv_type, tbz, rho_w_rhs, w, rho_u, z_nd, ax, detJ,
+            mf_mx, mf_my, mf_uy, cellSizeInv, prob_lo, horiz_upw_frac,
+            domain, use_terrain_fitted_coords, xlo_open, xhi_open, ylo_open, yhi_open,
+            advection_damping);
     }
 }

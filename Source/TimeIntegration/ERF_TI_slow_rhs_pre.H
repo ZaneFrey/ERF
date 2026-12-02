@@ -200,7 +200,7 @@
         // *****************************************************************************
         // Make remaining (not gradp or buoyancy) momentum sources
         // *****************************************************************************
-        make_mom_sources(old_stage_time, slow_dt,
+        make_mom_sources(old_stage_time, start_time + old_stage_time, slow_dt,
                          S_data, zpn_to_use, zpc_to_use, stretched_dz_h[level],
                          xvel_new, yvel_new, zvel_new,
                          xmom_src, ymom_src, zmom_src,
@@ -214,10 +214,16 @@
                          mapfac[level],
                          (solverChoice.have_geo_wind_profile) ? d_u_geos[level].data(): nullptr,
                          (solverChoice.have_geo_wind_profile) ? d_v_geos[level].data(): nullptr,
-                         dptr_wbar_sub, d_rayleigh_ptrs_at_lev, d_sinesq_at_lev, d_sinesq_stag_at_lev,
+                         dptr_wbar_sub, d_rayleigh_ptrs_at_lev,
+                         d_rayleigh_uv_reference_z.empty() ? nullptr : d_rayleigh_uv_reference_z.data(),
+                         d_rayleigh_uv_reference_u.empty() ? nullptr : d_rayleigh_uv_reference_u.data(),
+                         d_rayleigh_uv_reference_v.empty() ? nullptr : d_rayleigh_uv_reference_v.data(),
+                         static_cast<int>(d_rayleigh_uv_reference_z.size()),
+                         d_sinesq_at_lev, d_sinesq_stag_at_lev,
                          d_sponge_ptrs_at_lev,
                          (solverChoice.hindcast_lateral_forcing? &forecast_state_interp[level] : nullptr),
                          sounding_at_level(level), lsf_at_level(level), lsf_data[level],
+                         m_r2d.get(),
                          get_eb(level), true);
 
 #if defined(ERF_USE_WINDFARM) && defined(ERF_USE_PARTICLES)

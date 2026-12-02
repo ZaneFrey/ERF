@@ -369,6 +369,13 @@ ReadBndryPlanes::tendency_face (Orientation ori, int lev) const
     return &(*m_data_tendency[iface])[lev];
 }
 
+const FArrayBox*
+ReadBndryPlanes::physical_height_face (Orientation ori) const
+{
+    const int iface = int(ori);
+    return m_z_phys_nd_face[iface] ? m_z_phys_nd_face[iface].get() : nullptr;
+}
+
 /**
  * ReadBndryPlanes class constructor. Handles initialization from inputs file parameters.
  *
@@ -495,6 +502,18 @@ ReadBndryPlanes::initialize_active_faces (const Vector<BCRec>& bcs,
 
     if (num_active == 0) {
         Error("erf.input_bndry_planes is enabled, but no lateral boundary uses ingested data");
+    }
+
+
+    const Box& domain = m_geom.Domain();
+    for (OrientationIter oit; oit != nullptr; ++oit) {
+        const Orientation ori = oit();
+        if (ori.coordDir() >= 2 || !m_active_faces[int(ori)]) continue;
+        MultiFab normalized_z = make_normalized_z_face(z_phys_nd, domain, ori);
+        const Box z_box = normalized_z.boxArray().minimalBox();
+        m_z_phys_nd_face[int(ori)] = std::make_unique<FArrayBox>(
+            z_box, 1, The_Managed_Arena());
+        normalized_z.copyTo(*m_z_phys_nd_face[int(ori)],0,0,1);
     }
 
     validate_terrain_coordinates(z_phys_nd);

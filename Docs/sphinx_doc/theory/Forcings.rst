@@ -107,6 +107,14 @@ is ``Input_Sounding``, ERF overwrites :math:`\overline{u}`,
 and sets :math:`\overline{w}=0`.  Problem setups can also override
 ``erf_init_rayleigh`` to define custom vertical reference profiles.
 
+With ``erf.rayleigh_uv_reference = initial_horizontal_mean``, ERF instead
+centers the initialized staggered velocities, interpolates terrain-following
+columns to common absolute elevations, and horizontally averages the composite
+AMR state.  The resulting :math:`U_\mathrm{ref}(z)` and
+:math:`V_\mathrm{ref}(z)` are fixed: they do not follow later horizontal means
+or a wind-direction controller.  Every AMR level uses the same physical-height
+record, which is restored exactly from a native checkpoint.
+
 The height-dependent damping coefficient is
 
 .. math::
@@ -163,6 +171,50 @@ ERF provides the capability to apply sponge source terms near domain boundaries 
 at the domain boundaries if standard extrapolation boundary condition is used. The sponge zone is implemented as a source term
 in the governing equations, which are active in a volumetric region at the boundaries that is specified by the user in the inputs file.
 Currently the target condition to which the sponge zones should be forced towards is to be specified by the user in the inputs file.
+
+The structured x-face momentum sponges use
+
+.. math::
+
+   S_{\rho q}=-\rho\,\sigma_f S_f(x)G_f(z)
+      [q-q_\mathrm{ref}(y,z,t)],\qquad q\in\{u,v,w\}.
+
+:math:`S_f` is a sine-squared ramp from one at the boundary to zero at the
+interior edge.  The optional :math:`G_f` is a smooth physical-height gate.
+Face strengths, components, gates, and targets are independent, and overlap
+adds.  ``xlo_boundary_plane`` samples the stage-time-interpolated precursor
+xlo plane for either face, so the outlet is a restoration/recycling region.
+Sampling respects the configured tangential tiling and shift and interpolates
+the retained nodal coordinate plane to each component's physical height and
+staggering on every AMR level.
+Legacy sponge inputs retain their existing equations and scalar behavior.
+
+Advection damping is not a relaxation source.  It changes only streamwise
+vertical-momentum advection:
+
+.. math::
+
+   \mathcal A_w=d(x,z)\,\partial_x(\rho u w)
+        +\partial_y(\rho v w)+\partial_z(\rho w w),
+
+with
+
+.. math::
+
+   F(s)=\begin{cases}0&s\le0\\
+   [1+\exp(1/(s-1)+1/s)]^{-1}&0<s<1\\1&s\ge1,\end{cases}
+
+.. math::
+
+   B=F((x-x_s)/\delta_s)-F((x-x_e)/\delta_e+1),\quad
+   G=F((z-z_s)/(z_e-z_s)),\quad d=1-BG.
+
+ERF scales the completed x-flux divergence, including its open-boundary form,
+and leaves all other momentum terms unchanged.  The mask is evaluated at
+physical w-face coordinates on each AMR level.  Plot diagnostics are
+``rayleigh_u_reference``, ``rayleigh_v_reference``,
+``xlo_sponge_coefficient``, ``xhi_sponge_coefficient``, and
+``advection_damping_factor``.
 
 .. math::
 

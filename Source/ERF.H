@@ -1156,6 +1156,14 @@ private:
     //! Set Rayleigh mean profiles from input sounding
     void setRayleighRefFromSounding (bool restarting);
 
+    //! Build / restore the fixed physical-height U/V Rayleigh reference
+public:
+    void setRayleighRefFromHorizontalMean ();
+private:
+    void applyStoredRayleighUVRefAtLevel (int lev);
+    void writeRayleighUVReference (const std::string& checkpointname) const;
+    void readRayleighUVReference (const std::string& checkpointname);
+
     //! Set sponge mean profiles from input sounding
     void setSpongeRefFromSounding (bool restarting);
 
@@ -1618,6 +1626,16 @@ private:
     // if >= 0 we restart from a checkpoint
     std::string restart_chkfile = "";
 
+    // Fixed, physical-height Rayleigh U/V reference.  These host vectors are
+    // checkpointed when erf.rayleigh_uv_reference=initial_horizontal_mean and
+    // are the single source used to populate every AMR level.
+    amrex::Vector<amrex::Real> rayleigh_uv_reference_z;
+    amrex::Vector<amrex::Real> rayleigh_uv_reference_u;
+    amrex::Vector<amrex::Real> rayleigh_uv_reference_v;
+    amrex::Gpu::DeviceVector<amrex::Real> d_rayleigh_uv_reference_z;
+    amrex::Gpu::DeviceVector<amrex::Real> d_rayleigh_uv_reference_u;
+    amrex::Gpu::DeviceVector<amrex::Real> d_rayleigh_uv_reference_v;
+
     // Host-only metadata shared by all native output paths. It never enters
     // device code or changes the model state read from a checkpoint.
     erf_provenance::ExecutionProvenance execution_provenance;
@@ -1764,7 +1782,10 @@ private:
 #endif
                                                     ,"qsrc_sw", "qsrc_lw",
                                                     "Tau11", "Tau12", "Tau13", "Tau21", "Tau22", "Tau23", "Tau31", "Tau32", "Tau33",
-                                                    "hfx1", "hfx2", "hfx3", "q1fx1", "q1fx2", "q1fx3", "q2fx3"
+                                                    "hfx1", "hfx2", "hfx3", "q1fx1", "q1fx2", "q1fx3", "q2fx3",
+                                                    "rayleigh_u_reference", "rayleigh_v_reference",
+                                                    "xlo_sponge_coefficient", "xhi_sponge_coefficient",
+                                                    "advection_damping_factor"
                                                    };
 
     // **************************************************************************************

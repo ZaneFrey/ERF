@@ -179,6 +179,8 @@ ERF::WriteCheckpointFile () const
     // ---- ParallelDescriptor::IOProcessor() creates the directories
     PreBuildDirectorHierarchy(checkpointname, "Level_", nlevels, true);
 
+    writeRayleighUVReference(checkpointname);
+
     if (sbm_state_manager) {
         const std::string schema_file = checkpointname + "/SBM_Schema";
         if (ParallelDescriptor::IOProcessor()) {
@@ -1057,6 +1059,79 @@ ERF::WriteCheckpointFile () const
         ParallelDescriptor::ReduceRealMax(dCheckTime,ParallelDescriptor::IOProcessorNumber());
         amrex::Print() << "Checkpoint write time = " << dCheckTime << " seconds." << '\n';
     }
+}
+
+void
+ERF::writeRayleighUVReference (const std::string& checkpointname) const
+{
+    if (solverChoice.dampingChoice.rayleigh_uv_reference !=
+        RayleighUVReferenceType::InitialHorizontalMean) return;
+
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!rayleigh_uv_reference_z.empty(),
+        "Cannot checkpoint initial_horizontal_mean Rayleigh damping before its reference exists");
+    const std::string filename = checkpointname + "/RayleighUVReference";
+    if (ParallelDescriptor::IOProcessor()) {
+        std::ofstream os(filename, std::ofstream::out | std::ofstream::trunc);
+        if (!os.good()) FileOpenFailed(filename);
+        os << "ERF_RAYLEIGH_UV_REFERENCE 1\n";
+        os << rayleigh_uv_reference_z.size() << "\n";
+        os << std::setprecision(17);
+        for (std::size_t n = 0; n < rayleigh_uv_reference_z.size(); ++n) {
+            os << rayleigh_uv_reference_z[n] << " "
+               << rayleigh_uv_reference_u[n] << " "
+               << rayleigh_uv_reference_v[n] << "\n";
+        }
+        if (!os.good()) FileOpenFailed(filename);
+    }
+    ParallelDescriptor::Barrier();
+}
+
+void
+ERF::readRayleighUVReference (const std::string& checkpointname)
+{
+    const std::string filename = checkpointname + "/RayleighUVReference";
+    if (!FileSystem::Exists(filename)) {
+        Abort("Restart with erf.rayleigh_uv_reference=initial_horizontal_mean requires "
+              "the versioned checkpoint record '" + filename +
+              "'. The record is absent; use a compatible checkpoint or select legacy.");
+    }
+    Vector<char> chars;
+    ParallelDescriptor::ReadAndBcastFile(filename, chars);
+    std::istringstream is(std::string(chars.dataPtr()));
+    std::string magic;
+    int version = 0;
+    std::size_t npts = 0;
+    is >> magic >> version >> npts;
+    if (magic != "ERF_RAYLEIGH_UV_REFERENCE" || version != 1 || npts < 2) {
+        Abort("Malformed or unsupported RayleighUVReference record in " + filename);
+    }
+    rayleigh_uv_reference_z.resize(npts);
+    rayleigh_uv_reference_u.resize(npts);
+    rayleigh_uv_reference_v.resize(npts);
+    for (std::size_t n = 0; n < npts; ++n) {
+        is >> rayleigh_uv_reference_z[n]
+           >> rayleigh_uv_reference_u[n]
+           >> rayleigh_uv_reference_v[n];
+        if (!is || (n > 0 && rayleigh_uv_reference_z[n] <= rayleigh_uv_reference_z[n-1])) {
+            Abort("Invalid height ordering or truncated RayleighUVReference record in " + filename);
+        }
+    }
+    for (int lev = 0; lev <= finest_level; ++lev) applyStoredRayleighUVRefAtLevel(lev);
+
+    d_rayleigh_uv_reference_z.resize(npts);
+    d_rayleigh_uv_reference_u.resize(npts);
+    d_rayleigh_uv_reference_v.resize(npts);
+    Gpu::copy(Gpu::hostToDevice,rayleigh_uv_reference_z.begin(),rayleigh_uv_reference_z.end(),d_rayleigh_uv_reference_z.begin());
+    Gpu::copy(Gpu::hostToDevice,rayleigh_uv_reference_u.begin(),rayleigh_uv_reference_u.end(),d_rayleigh_uv_reference_u.begin());
+    Gpu::copy(Gpu::hostToDevice,rayleigh_uv_reference_v.begin(),rayleigh_uv_reference_v.end(),d_rayleigh_uv_reference_v.begin());
+
+    Real checksum = zero;
+    for (std::size_t n = 0; n < npts; ++n) {
+        checksum += (n+1)*(rayleigh_uv_reference_u[n] + 3.0_rt*rayleigh_uv_reference_v[n]);
+    }
+    Print() << std::setprecision(17) << "Restored RayleighUVReference v1: n=" << npts
+            << " height_range=[" << rayleigh_uv_reference_z.front() << ","
+            << rayleigh_uv_reference_z.back() << "] checksum=" << checksum << "\n";
 }
 
 /**
